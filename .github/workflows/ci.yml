@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install (PyYAML, pytest, ruff)
+        run: python -m pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Tests
+        run: python -m pytest -q
+      - name: Bundled skills are valid Hermes skills
+        run: PYTHONPATH=src python -m hermes_ops skills lint
+      - name: Production template passes its own checks
+        run: PYTHONPATH=src python -m hermes_ops check templates/production-gateway --env-file templates/production-gateway/.env.example
+      - name: Demo runs end to end
+        run: PYTHONPATH=src python -m hermes_ops demo
+      - name: Package installs and the CLI works
+        run: |
+          python -m pip install .
+          cd /tmp && hermes-ops skills lint

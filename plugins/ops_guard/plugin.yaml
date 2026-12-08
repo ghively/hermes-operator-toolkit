@@ -1,0 +1,14 @@
+name: ops_guard
+version: 0.1.0
+description: "Operator guard rails for a Hermes deployment: a read-only health check tool, a change-freeze guard that blocks changes during maintenance windows, a human-approval gate for Hermes' own config files, a redacted audit log of every tool call, and bundled operator runbook skills."
+author: "hermes-operator-toolkit contributors"
+license: MIT
+provides_tools:
+  - ops_healthcheck
+provides_hooks:
+  - pre_tool_call
+  - post_tool_call
+# Hermes installs these into its plugin dependency environment on `hermes plugins enable`.
+# Hermes 0.23 ships ruamel.yaml, not PyYAML, and its own venv is read-only.
+pip_dependencies:
+  - "PyYAML>=6"

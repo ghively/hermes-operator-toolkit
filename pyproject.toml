@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermes-operator-toolkit"
+version = "0.1.0"
+description = "Reusable operator procedures and the ops_guard plugin for Hermes Agent deployments"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6.0,<7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+hermes-ops = "hermes_ops.cli:main"
+
+[tool.setuptools]
+packages = ["hermes_ops", "ops_guard"]
+
+[tool.setuptools.package-dir]
+hermes_ops = "src/hermes_ops"
+ops_guard = "plugins/ops_guard"
+
+[tool.setuptools.package-data]
+ops_guard = ["plugin.yaml", "skills/*/SKILL.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "plugins", "tests"]
+
+[tool.ruff]
+line-length = 160
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hermes_ops", "ops_guard", "conftest"]

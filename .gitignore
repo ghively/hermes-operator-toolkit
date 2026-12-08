@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+# Real Hermes secrets never belong here. The demo's fake one is allowed.
+.env
+!examples/broken-home/.env

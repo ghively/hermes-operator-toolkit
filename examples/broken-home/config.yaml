@@ -1,0 +1,34 @@
+# A deliberately bad Hermes home, used by the demo and the tests.
+# Every problem here is a setting real deployments get wrong.
+
+model:
+  provider: custom
+  default: "local/tiny-model"
+  context_length: 32768            # below Hermes' 64K minimum
+
+terminal:
+  backend: local                   # a chat gateway running commands on the host
+
+approvals:
+  mode: off                        # unquoted: YAML reads this as false, which Hermes treats as off
+
+security:
+  allow_private_urls: true
+
+auxiliary:
+  compression:
+    provider: openrouter
+    api_key: "sk-or-v1-FAKEKEYFORDEMOONLY"   # a secret pasted into config.yaml
+
+mcp_servers:
+  status-page:
+    url: "https://status.example.invalid/mcp"
+    headers:
+      Authorization: "Bearer ${STATUS_PAGE_TOKEN}"   # fine: a reference, but the variable is never set
+
+plugins:
+  enabled: [ops_guard, noisy-plugin]
+  disabled: [noisy-plugin]
+
+memory:
+  memory_enabled: false

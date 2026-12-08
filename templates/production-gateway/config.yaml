@@ -1,0 +1,48 @@
+# Hermes Agent config for a shared messaging gateway on a small server.
+# Copy to ~/.hermes/config.yaml, then run `hermes-ops check` and `hermes doctor`.
+# Secrets never go in this file: they live in ~/.hermes/.env (see .env.example).
+# Keys checked against Hermes Agent 0.19 defaults.
+
+model:
+  provider: openrouter
+  default: "your-org/your-model"   # pick any model with >= 64K context
+  # context_length: 128000         # only set this for local / custom endpoints
+
+agent:
+  max_turns: 90
+
+terminal:
+  backend: docker                  # chat users' commands run in a container, not on the host
+  docker_image: "nikolaik/python-nodejs:python3.11-nodejs20"
+  container_persistent: true
+  docker_forward_env: []           # allowlist only; leave empty unless a tool needs a variable
+
+# With the Docker backend above and no host paths mounted, Hermes skips these approvals
+# and the deny list. They take effect if you mount host paths or switch the backend.
+approvals:
+  mode: "manual"                   # quote it: unquoted `off`/`on` turn into true/false in YAML
+  timeout: 60
+  cron_mode: deny
+  deny:
+    - "git push --force*"
+    - "*curl*|*sh*"
+
+security:
+  allow_private_urls: false
+  redact_secrets: true
+  tirith_enabled: true
+
+compression:
+  enabled: true
+  threshold: 0.50
+
+memory:
+  memory_enabled: true
+
+# Gateway behaviour
+group_sessions_per_user: true
+unauthorized_dm_behavior: pair
+
+plugins:
+  enabled:
+    - ops_guard
