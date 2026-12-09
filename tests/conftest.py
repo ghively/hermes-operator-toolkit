@@ -21,7 +21,8 @@ def isolated_env(monkeypatch, tmp_path):
     home = tmp_path / "hermes-home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
-    for k in ("OPS_GUARD_AUDIT", "OPS_GUARD_AUDIT_LOG", "OPS_GUARD_FREEZE_FILE", "OPS_GUARD_FREEZE_ALLOW"):
+    for k in ("OPS_GUARD_AUDIT", "OPS_GUARD_AUDIT_LOG", "OPS_GUARD_FREEZE_FILE", "OPS_GUARD_FREEZE_ALLOW",
+              "OPS_GUARD_FREEZE_TOOLS", "TERMINAL_CWD"):
         monkeypatch.delenv(k, raising=False)
     return home
 

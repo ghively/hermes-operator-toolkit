@@ -76,7 +76,7 @@ def cmd_opsfreeze(raw_args: str = "") -> str:
     if verb == "on":
         reason = parts[1] if len(parts) > 1 else "maintenance window"
         guard.set_freeze(reason)
-        return f"Change freeze ON: {reason}. Changing tools are blocked; read-only commands still run."
+        return f"Change freeze ON: {reason}. Only read-only tools and commands run until it's lifted."
     if verb == "off":
         return "Change freeze lifted." if guard.clear_freeze() else "No change freeze was on."
     reason = guard.freeze_reason()

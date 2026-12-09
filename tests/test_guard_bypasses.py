@@ -47,7 +47,7 @@ def test_freeze_blocks_bypasses(cmd):
 
 @pytest.mark.parametrize("cmd", [
     "git log --oneline -n 5", "git diff --stat HEAD@{1}", "git diff --output-indicator-new=+",
-    "journalctl --since '1 hour ago' --system -f", "journalctl -u x --cursor=abc",
+    "journalctl --since '1 hour ago' --system", "journalctl -u x --cursor=abc",
     "date -u '+%Y-%m-%d'", "date -Iseconds", "hermes doctor",
 ])
 def test_freeze_still_allows_reads(cmd):

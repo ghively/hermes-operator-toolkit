@@ -12,8 +12,9 @@ metadata:
 ---
 # Change freeze
 
-During a freeze, ops_guard blocks tools that change things (file writes, patches, code execution, cron
-jobs, delegation) and only lets read-only terminal commands run. The point is that nothing moves under the
+During a freeze, ops_guard blocks every tool except a short list of read-only ones (file writes,
+patches, code execution, cron jobs, delegation, memory, messaging, browser clicks and MCP tools are all
+blocked) and only lets read-only terminal commands run. The point is that nothing moves under the
 operator's feet while they are upgrading, debugging an incident or doing a maintenance window.
 
 ## When to Use
@@ -29,7 +30,9 @@ operator's feet while they are upgrading, debugging an incident or doing a maint
 
 Still allowed during a freeze: reading files, searching, web lookups, and read-only commands such as
 `ls`, `cat`, `git status`, `hermes doctor`, `hermes logs`, `hermes gateway status`, `systemctl status`,
-`journalctl`, `docker ps`. Commands using `;`, `&`, `&&`, `>` or `$(...)` are blocked.
+`journalctl`, `docker ps`. Commands using `;`, `&`, `&&`, `>` or `$(...)` are blocked, and so are
+commands that never finish on their own (`tail -f`, `journalctl -f`, `docker logs -f`, `hermes logs -f`):
+use `-n` to read the last lines instead.
 
 ## Procedure
 1. When a call is blocked, don't retry it in another form (another tool, a script, a chained command).

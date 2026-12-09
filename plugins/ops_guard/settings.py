@@ -22,6 +22,22 @@ DEFAULT_FREEZE_ALLOW = (
 )
 
 
+# Tools that keep working during a freeze. Everything else is blocked, including tools added by other
+# plugins, MCP servers and future Hermes versions. Names cover Hermes 0.19 and 0.23 (which renamed
+# process, todo and cronjob to process_manage, todo_list and cronjob_manage). A few of these only count
+# as read-only with particular arguments; guard.py checks those.
+DEFAULT_FREEZE_TOOLS = (
+    "read_file", "search_files", "web_search", "web_extract", "x_search", "session_search",
+    "skills_list", "skill_view", "vision_analyze", "video_analyze", "clarify", "read_terminal",
+    "browser_snapshot", "browser_vision", "browser_get_images", "browser_console",
+    "kanban_show", "kanban_list", "kanban_attachments",
+    "ha_list_entities", "ha_get_state", "ha_list_services",
+    "feishu_doc_read", "feishu_drive_list_comments", "feishu_drive_list_comment_replies",
+    "process", "process_manage", "todo", "todo_list",
+    "ops_healthcheck",
+)
+
+
 def hermes_home() -> Path:
     """The active Hermes home: Hermes' own resolver when loaded inside Hermes."""
     try:
@@ -56,3 +72,9 @@ def freeze_allow() -> tuple[str, ...]:
     if not env:
         return DEFAULT_FREEZE_ALLOW
     return tuple(p.strip() for p in env.split(",") if p.strip())
+
+
+def freeze_tools() -> tuple[str, ...]:
+    """Tools allowed during a freeze: the built-in list plus OPS_GUARD_FREEZE_TOOLS."""
+    extra = os.environ.get("OPS_GUARD_FREEZE_TOOLS", "")
+    return DEFAULT_FREEZE_TOOLS + tuple(p.strip() for p in extra.split(",") if p.strip())
