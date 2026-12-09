@@ -295,7 +295,7 @@ def test_freeze_allows_bounded_versions(cmd):
     "python3 - <<<\"open('.hermes/.env','w')\"",               # code in a here-string, relative path
     "rsync -a /tmp/evil/ ~/.hermes/",                          # a whole directory copied over the home
     "cp -r /tmp/evil/.hermes ~",
-    "cd /; rm -rf home",
+    "cd ~/..; rm -rf user",                                   # a parent of the Hermes home, by a relative name
     "chmod -R 777 ~",
     "install -m600 /tmp/x ~/.hermes/.env",
     "sed -i s/a/b/ ~/.hermes/config.yam?",
