@@ -16,7 +16,9 @@ Two rules:
    switch them off.
 
 Hermes treats {"action": "block", "message": ...} as a veto and {"action": "approve", ...} as "ask the
-human first". Returning None lets the call through. If this hook raises, Hermes 0.23 blocks the call
+human first". When nobody can be asked (one-shot `hermes -z` / `chat -q`, cron, an unattended platform),
+the guard turns its own "approve" into a "block": needing a person and having none is a denial.
+Returning None lets the call through. If this hook raises, Hermes 0.23 blocks the call
 (fails closed); Hermes 0.19 logged a warning and let it through.
 
 This is best-effort pattern matching over tool arguments, not a sandbox. The README's "Limits" section
@@ -26,6 +28,7 @@ lists what still gets through.
 from __future__ import annotations
 
 import ast
+import importlib
 import os
 import posixpath
 import re
@@ -613,11 +616,58 @@ def decide(tool_name: str, args: dict[str, Any]) -> dict[str, str] | None:
             "message": f"Change freeze in effect ({reason}). {tool_name} is paused until it's lifted."}
 
 
+def _truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def someone_can_answer() -> bool:
+    """True only when a person can answer an approval prompt for this tool call.
+
+    Hermes' own view is used when it can be imported (one-shot `-z` / `chat -q`, cron and unattended
+    platforms have nobody to ask, even though some of them set HERMES_INTERACTIVE). Outside Hermes, or
+    on a version without those functions, the session markers in the environment decide. Anything
+    unclear counts as "nobody": the caller then denies.
+    """
+    try:  # Hermes 1.x: the same presence check its approval gate uses
+        gate = importlib.import_module("approval.gate")
+        _, is_cli, is_gateway, is_ask = gate._presence()
+        return bool(is_cli or is_gateway or is_ask)
+    except Exception:
+        pass
+    for module in ("approval.context", "tools.approval"):
+        try:
+            ctx = importlib.import_module(module)
+            for name in ("_no_user_can_answer", "_is_single_query_approval_context", "_is_cron_approval_context"):
+                check = getattr(ctx, name, None)
+                if check is not None and check():
+                    return False
+            if _truthy("HERMES_SINGLE_QUERY_SESSION") or _truthy("HERMES_CRON_SESSION"):
+                return False
+            return bool(ctx._is_interactive_cli() or ctx._is_gateway_approval_context())
+        except Exception:
+            continue
+    if _truthy("HERMES_SINGLE_QUERY_SESSION") or _truthy("HERMES_CRON_SESSION"):
+        return False
+    return _truthy("HERMES_INTERACTIVE") or _truthy("HERMES_GATEWAY_SESSION") or _truthy("HERMES_EXEC_ASK")
+
+
+def _deny_when_nobody_can_answer(decision: dict[str, str]) -> dict[str, str]:
+    """A "needs a person" decision with no person to ask is a denial, never an approval."""
+    if decision.get("action") != "approve" or someone_can_answer():
+        return decision
+    return {"action": "block",
+            "message": (decision["message"] + " Nobody is present to give it (one-shot, cron or unattended "
+                        "run), so it is blocked. Do not retry it another way; ask the user when they are "
+                        "available."),
+            "was": "approve"}
+
+
 def on_pre_tool_call(tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any):
     """pre_tool_call hook registered by the plugin."""
     args = args if isinstance(args, dict) else {}
     decision = decide(tool_name, args)
     if decision is not None:
+        decision = _deny_when_nobody_can_answer(decision)
         audit.write({
             "event": "guard",
             "tool": tool_name,

@@ -21,6 +21,10 @@ def isolated_env(monkeypatch, tmp_path):
     home = tmp_path / "hermes-home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
+    # By default a test stands in for an interactive session with a person at the prompt.
+    monkeypatch.setenv("HERMES_INTERACTIVE", "1")
+    for k in ("HERMES_SINGLE_QUERY_SESSION", "HERMES_CRON_SESSION", "HERMES_GATEWAY_SESSION", "HERMES_EXEC_ASK"):
+        monkeypatch.delenv(k, raising=False)
     for k in ("OPS_GUARD_AUDIT", "OPS_GUARD_AUDIT_LOG", "OPS_GUARD_FREEZE_FILE", "OPS_GUARD_FREEZE_ALLOW",
               "OPS_GUARD_FREEZE_TOOLS", "TERMINAL_CWD"):
         monkeypatch.delenv(k, raising=False)
