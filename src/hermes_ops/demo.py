@@ -60,7 +60,7 @@ def run() -> int:
     global _TMP
     tmp = Path(tempfile.mkdtemp(prefix="hermes-ops-demo-"))
     _TMP = str(tmp)
-    old_env = {k: os.environ.get(k) for k in ("HERMES_HOME", "OPS_GUARD_AUDIT_LOG", "OPS_GUARD_FREEZE_FILE")}
+    old_env = {k: os.environ.get(k) for k in ("HERMES_HOME", "OPS_GUARD_AUDIT_LOG", "OPS_GUARD_FREEZE_FILE", "HERMES_INTERACTIVE")}
     problems = 0
     try:
         good, bad = tmp / "good-home", tmp / "broken-home"
@@ -79,6 +79,7 @@ def run() -> int:
 
         _h("3. Load the ops_guard plugin")
         os.environ["HERMES_HOME"] = str(good)
+        os.environ["HERMES_INTERACTIVE"] = "1"  # the demo plays an interactive session: a person is at the prompt
         for k in ("OPS_GUARD_AUDIT_LOG", "OPS_GUARD_FREEZE_FILE"):
             os.environ.pop(k, None)
         ctx = load_plugin()
