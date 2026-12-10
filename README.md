@@ -66,7 +66,7 @@ No command in the session is actually executed: the demo only runs the plugin's 
 ## Run the tests
 
 ```bash
-make test     # 405 tests
+make test     # 417 tests
 make lint     # ruff + skill lint
 ```
 
@@ -187,6 +187,11 @@ The guard is one `pre_tool_call` hook in `plugins/ops_guard/guard.py`, with the 
     `docker exec`, `python3 -m hermes_cli`, `bash -c`).
   - `execute_code` scripts that name one of the files, run such a `hermes` command
     (`subprocess.run(["hermes", "config", "set", ...])`) or import `hermes_cli`.
+- **Nobody to ask:** when a change needs approval and no person can answer (a one-shot `hermes -z` run, a
+  cron job, any unattended run), the guard blocks it instead of sending it for approval, and the agent is
+  told why. If the guard cannot tell whether someone is present, it treats that as nobody. An earlier
+  version returned "approve" here, and in a one-shot test on Hermes v1.0.0 the protected `.env` edit and
+  `hermes config set approvals.mode off` both ran.
 - **Freeze on:** deny by default. Only read-only tools run: `read_file`, `search_files`, `web_search`,
   `web_extract`, `session_search`, `skills_list`, `skill_view`, `vision_analyze`, `clarify`,
   `browser_snapshot`, `browser_vision`, `browser_console` without a JavaScript expression,
@@ -276,14 +281,14 @@ plugins/ops_guard/         the Hermes plugin (copy this folder into ~/.hermes/pl
 src/hermes_ops/            the hermes-ops CLI, skill linter, offline demo, plugin stand-in
 templates/production-gateway/   config.yaml + .env.example for a shared gateway
 examples/broken-home/      a deliberately misconfigured Hermes home (fake values only)
-tests/                     405 pytest tests
+tests/                     417 pytest tests
 ```
 
 ## Finished means
 
 - [x] `make demo` runs in one command with no keys, GPU or Hermes install (offline after the first install), and ends with
       "everything behaved as expected".
-- [x] 405 tests pass on Python 3.11, 3.12 and 3.13; ruff is clean.
+- [x] 417 tests pass on Python 3.11, 3.12 and 3.13; ruff is clean.
 - [x] CI workflow runs tests, lint, skill lint, template check, demo and a package install.
 - [x] The plugin registers through the same calls Hermes 0.19 offers (`register_tool`, `register_hook`,
       `register_command`, `register_skill`), and hooks accept extra keyword arguments as Hermes requires.
