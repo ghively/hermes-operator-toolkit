@@ -116,3 +116,98 @@ def test_parse_env_handles_quotes_comments_export():
 def test_env_permissions(tmp_path):
     assert "OG010" in ids(write_home(tmp_path, "{}\n", mode=0o640))
     assert "OG010" not in ids(write_home(tmp_path, "{}\n", mode=0o600))
+
+
+# --- .env values read the way python-dotenv reads them -------------------------------------------------
+
+def test_parse_env_comments_and_quotes():
+    env = checks.parse_env("A=true # temp\nB=x#y\nC=\"a # b\" # c\nD='q' # c\nE= # later\nF=\n")
+    assert env == {"A": "true", "B": "x#y", "C": "a # b", "D": "q", "E": "# later", "F": ""}
+
+
+def test_allow_all_with_a_trailing_comment_is_found(tmp_path):
+    assert "OG004" in ids(write_home(tmp_path, "{}\n", "GATEWAY_ALLOW_ALL_USERS=true # temp\n"))
+
+
+@pytest.mark.parametrize("line", ["TELEGRAM_ALLOWED_USERS=*", "TELEGRAM_ALLOWED_USERS=1, *", "GATEWAY_ALLOWED_USERS='*'"])
+def test_star_in_an_allowlist_lets_everyone_in(tmp_path, line):
+    found = [f for f in write_home(tmp_path, "terminal: {backend: docker}\n", f"TELEGRAM_BOT_TOKEN=x\n{line}\n") if f.id == "OG004"]
+    assert found and line.split("=")[0] in found[0].detail
+
+
+@pytest.mark.parametrize("value", ["", " # later", "''", " , "])
+def test_an_empty_allowlist_is_no_allowlist(tmp_path, value):
+    found = write_home(tmp_path, "terminal: {backend: docker}\n", f"TELEGRAM_BOT_TOKEN=x\nTELEGRAM_ALLOWED_USERS={value}\n")
+    assert ids(found) == {"OG005"}
+
+
+# --- bad input is reported, never raised -----------------------------------------------------------------
+
+@pytest.mark.parametrize("raw", [b"a: \xff\xfe\n", b"a: 2026-13-45\n", b"a: [\n", b"- 1\n", b"5\n"])
+def test_unreadable_config_is_reported(tmp_path, raw):
+    (tmp_path / "config.yaml").write_bytes(raw)
+    assert ids(checks.run_checks(checks.load_home(tmp_path))) == {"OG001"}
+
+
+def test_config_or_env_that_is_a_folder_is_reported(tmp_path):
+    (tmp_path / "config.yaml").mkdir()
+    (tmp_path / ".env").mkdir()
+    found = checks.run_checks(checks.load_home(tmp_path))
+    assert [f.id for f in found] == ["OG001", "OG001"]
+
+
+def test_env_with_odd_bytes_is_still_checked(tmp_path):
+    (tmp_path / "config.yaml").write_text("{}\n")
+    (tmp_path / ".env").write_bytes(b"\xef\xbb\xbfGATEWAY_ALLOW_ALL_USERS=true\nNAME=caf\xe9\n")
+    (tmp_path / ".env").chmod(0o600)
+    assert ids(checks.run_checks(checks.load_home(tmp_path))) == {"OG004"}
+
+
+@pytest.mark.parametrize("plugins", ["{enabled: 5}", "{enabled: x, disabled: x}", "{enabled: [{a: 1}], disabled: [{a: 1}]}", "[a]", "5"])
+def test_odd_plugin_lists_do_not_raise(tmp_path, plugins):
+    assert "OG009" not in ids(write_home(tmp_path, f"plugins: {plugins}\n"))
+
+
+def test_mixed_plugin_lists_are_compared(tmp_path):
+    assert "OG009" in ids(write_home(tmp_path, "plugins: {enabled: [a, 1, {b: 2}], disabled: [1, a]}\n"))
+
+
+def test_a_config_that_contains_itself(tmp_path):
+    assert "OG003" in ids(write_home(tmp_path, "x: &x\n  y: *x\n  password: hunter2\n"))
+
+
+# --- what counts as a secret, a context length and an unset variable -----------------------------------
+
+@pytest.mark.parametrize("cfg", [
+    "x: {api_keys: [sk-or-v1-abcdef123456]}", "x: {api_keys: [plain]}", "x: {openrouter_key: sk-or-v1-abcdef123456}",
+    "x: {args: [--api-key, hunter2]}", "x: {args: [--api-key=hunter2]}", "x: {headers: {Authorization: Basic aHVudGVy}}",
+    "x: {password: 123456}", "x: {api_key: 'sk-real${HOME}'}",
+])
+def test_literal_secrets_are_found(tmp_path, cfg):
+    assert "OG003" in ids(write_home(tmp_path, cfg + "\n"))
+
+
+@pytest.mark.parametrize("cfg", [
+    "x: {eos_token: 2, max_tokens: 4096}", "x: {args: [--api-key, '${HOME}']}", "x: {args: ['--token=${HOME}', --port, '80']}",
+    "x: {api_key: '${HOME}'}", "x: {headers: {Authorization: 'Basic ${HOME}'}}", "x: {secret: '${HOME}:${HOME}'}",
+    "x: {model: sk-learn-helper}", "x: {api_key_env: OPENROUTER_API_KEY}", "x: {password: ''}", "x: {password: false}",
+    "x: {require_authorization: 'yes'}",
+])
+def test_references_and_look_alikes_are_not_secrets(tmp_path, cfg):
+    assert ids(write_home(tmp_path, cfg + "\n")) == set()
+
+
+@pytest.mark.parametrize(("value", "low"), [("'32000'", True), ("32e3", True), ("32000.0", True), ("'128000'", False),
+                                            ("auto", False), ("true", False), ("[1]", False)])
+def test_context_length_in_other_spellings(tmp_path, value, low):
+    assert ("OG002" in ids(write_home(tmp_path, f"model: {{context_length: {value}}}\n"))) is low
+
+
+@pytest.mark.parametrize("ref", ["${ops_lower_case}", "${env:OPS_NOT_SET}", "${OPS_NOT_SET:-hunter2}"])
+def test_unset_variables_in_other_spellings(tmp_path, ref):
+    found = [f for f in write_home(tmp_path, f"x: '{ref}'\n") if f.id == "OG011"]
+    assert found and "hunter2" not in found[0].detail
+
+
+def test_references_to_other_secret_stores_are_not_unset_variables(tmp_path):
+    assert ids(write_home(tmp_path, "x: '${bitwarden:ITEM}'\ny: '${env:HOME}'\n")) == set()
