@@ -18,11 +18,17 @@ from . import settings
 _LOCK = threading.Lock()
 MAX_VALUE_CHARS = 400
 
-SECRET_KEY_RE = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization)", re.IGNORECASE)
+SECRET_KEY_RE = re.compile(r"(api[_-]?key|token|secret|password|passwd|passphrase|authorization)", re.IGNORECASE)
 SECRET_VALUE_PATTERNS = [
     re.compile(r"\b(sk|rk|pk)-[A-Za-z0-9_\-]{8,}"),            # OpenAI/OpenRouter/Anthropic style keys
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{8,}"),                  # GitHub tokens
     re.compile(r"\bxox[abpors]-[A-Za-z0-9\-]{8,}"),               # Slack tokens
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),              # GitHub fine-grained tokens
+    re.compile(r"\b(?:hf|gsk|npm)_[A-Za-z0-9]{16,}"),            # Hugging Face, Groq, npm
+    re.compile(r"\bglpat-[A-Za-z0-9_\-]{16,}"),                  # GitLab
+    re.compile(r"\bAIza[A-Za-z0-9_\-]{30,}"),                    # Google API keys
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"),  # JSON Web Tokens
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b\d{6,}:[A-Za-z0-9_\-]{10,}"),                  # Telegram bot tokens
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{8,}"),               # Authorization headers
     re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),                  # AWS access key IDs
@@ -31,10 +37,17 @@ SECRET_VALUE_PATTERNS = [
 _WORD = r"""(?:'[^']*'?|"(?:\\.|[^"\\])*"?|\\.|[^\s'"\;&|])+"""
 # Keep the first group (the name or flag), drop the value that follows it.
 SECRET_ARGUMENT_PATTERNS = [
-    re.compile(rf"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)=){_WORD}"),              # NAME_KEY=value
+    re.compile(rf"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PASS)=){_WORD}"),  # NAME_KEY=value
+    # Authorization: Basic ..., in a header, JSON or YAML: everything up to the quote or the end of the line
+    re.compile(r"""(?i)(\bauthorization\\?["']?\s*:\s*\\?["']?)[^\s"'\\][^\r\n"'\\]*"""),
+    # X-API-Key: value, "api_key": "value", password: value
+    re.compile(r"""(?i)(\b[\w-]{0,40}(?:api[_-]?key|token|secret|password|passwd|passphrase)\\?["']?[ \t]*:[ \t]*)"""
+               r"""(?:\\?"(?:\\.|[^"\\])*\\?"?|'[^']*'?|[^\s"',}\]]+)"""),
     re.compile(rf"(?i)(--(?:api[_-]?key|token|secret|password|passwd)(?:=|\s+)){_WORD}"),  # --api-key value
-    re.compile(rf"(\bcurl\b[^;&|\n]*?\s(?:-u\s*|--user(?:=|\s+))){_WORD}"),                # curl -u user:pass
-    re.compile(r"""(\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@'"]*:)[^/\s'"]+(?=@)"""),          # user:pass@host
+    re.compile(rf"(\bcurl\b[^;&|\n]{{0,2000}}?\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+))){_WORD}"),  # curl -u user:pass
+    re.compile(rf"(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^;&|\n]{{0,2000}}?\s-p){_WORD}"),  # mysql -psecret
+    re.compile(rf"(\bsshpass\b[^;&|\n]{{0,2000}}?\s-p\s*){_WORD}"),                                # sshpass -p secret
+    re.compile(r"""(\b[A-Za-z][A-Za-z0-9+.\-]{0,30}://[^/\s:@'"]*:)[^/\s'"]+(?=@)"""),          # user:pass@host
 ]
 
 
@@ -69,10 +82,10 @@ def write(event: dict[str, Any], path: Path | None = None) -> None:
     record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **event}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(record, ensure_ascii=False, sort_keys=False)
-        with _LOCK, open(path, "a", encoding="utf-8") as fh:
+        line = json.dumps(record, ensure_ascii=False, sort_keys=False, default=str)
+        with _LOCK, open(path, "a", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(line + "\n")
-    except OSError:
+    except (OSError, ValueError, TypeError, RecursionError):
         pass
 
 
@@ -93,15 +106,25 @@ def on_post_tool_call(tool_name: str = "", args: Any = None, result: Any = None,
     })
 
 
-def tail(n: int = 20, path: Path | None = None) -> list[dict[str, Any]]:
+def read_tail(n: int = 20, path: Path | None = None) -> tuple[list[dict[str, Any]], int]:
+    """The events in the last n lines, and how many of those lines can't be read."""
     path = path or settings.audit_log()
-    if not path.exists():
-        return []
-    lines = path.read_text(encoding="utf-8").splitlines()[-n:]
-    out = []
+    if n <= 0 or not path.exists():
+        return [], 0
+    # split on "\n" only: a logged command may hold other characters that splitlines() breaks at
+    lines = [line for line in path.read_text(encoding="utf-8", errors="replace").split("\n") if line.strip()][-n:]
+    out, unreadable = [], 0
     for line in lines:
         try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return out
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            event = None
+        if isinstance(event, dict):
+            out.append(event)
+        else:
+            unreadable += 1
+    return out, unreadable
+
+
+def tail(n: int = 20, path: Path | None = None) -> list[dict[str, Any]]:
+    return read_tail(n, path)[0]
