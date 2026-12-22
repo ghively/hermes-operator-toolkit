@@ -69,11 +69,13 @@ def cmd_freeze(ns: argparse.Namespace) -> int:
 
 def cmd_audit(ns: argparse.Namespace) -> int:
     _use_home(ns.home)
-    events = audit.tail(ns.n)
-    if not events:
+    events, unreadable = audit.read_tail(ns.n)
+    if not events and not unreadable and ns.n > 0:
         print(f"No audit events yet ({settings.audit_log()})")
     for e in events:
         print(json.dumps(e))
+    if unreadable:
+        print(f"{unreadable} of these lines can't be read; look at {settings.audit_log()}", file=sys.stderr)
     return 0
 
 

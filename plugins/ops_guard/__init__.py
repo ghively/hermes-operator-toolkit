@@ -5,7 +5,7 @@ Registers, when enabled in Hermes (`plugins.enabled: [ops_guard]`):
 * tool ``ops_healthcheck``: read-only check of the running Hermes home
   (config.yaml + .env) for risky deployment settings. Never returns secrets.
 * hook ``pre_tool_call``: change freeze + approval gate on Hermes' own files.
-* hook ``post_tool_call``: redacted JSON Lines audit log.
+* hook ``post_tool_call``: redacted JSON Lines audit log, and the directory the terminal ended in.
 * slash commands ``/opscheck`` and ``/opsfreeze on <reason> | off | status``.
 * skills ``ops_guard:<name>``: operator runbooks Hermes can load with
   ``skill_view("ops_guard:gateway-triage")``.
@@ -83,6 +83,12 @@ def cmd_opsfreeze(raw_args: str = "") -> str:
     return f"Change freeze is ON: {reason}" if reason else "No change freeze is on."
 
 
+def on_post_tool_call(**kwargs: Any) -> None:
+    """post_tool_call hook: note where the terminal ended up, then write the audit line."""
+    guard.on_post_tool_call(**kwargs)
+    audit.on_post_tool_call(**kwargs)
+
+
 def register(ctx) -> None:
     ctx.register_tool(
         name="ops_healthcheck",
@@ -91,7 +97,7 @@ def register(ctx) -> None:
         handler=handle_healthcheck,
     )
     ctx.register_hook("pre_tool_call", guard.on_pre_tool_call)
-    ctx.register_hook("post_tool_call", audit.on_post_tool_call)
+    ctx.register_hook("post_tool_call", on_post_tool_call)
 
     if hasattr(ctx, "register_command"):
         ctx.register_command("opscheck", cmd_opscheck, description="Check this Hermes deployment for risky settings")
