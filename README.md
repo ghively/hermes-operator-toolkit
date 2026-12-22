@@ -13,8 +13,10 @@ This repo packages that operator work so it can be reused on any Hermes deployme
   - a **health check tool** (`ops_healthcheck`, also `/opscheck` in chat) that finds risky settings,
   - a **change freeze** (`/opsfreeze on <reason>`) that blocks every tool except a short list of
     read-only ones during a maintenance window, but still lets the agent read logs and run status commands,
-  - a **human-approval gate** whenever the agent tries to edit Hermes' own `config.yaml`, `.env`,
-    `SOUL.md` or `auth.json`, or runs a `hermes` command that writes them (`hermes config set ...`),
+  - a **human-approval gate** for changes to Hermes' own `config.yaml`, `.env`, `SOUL.md` or `auth.json`,
+    `hermes` commands that write them (`hermes config set ...`), and changes to the plugin itself. It
+    reads tool arguments as text, so it catches mistakes and is not a sandbox: see
+    [docs/LIMITS.md](docs/LIMITS.md),
   - an **audit log** of every tool call, with common API key, token and password formats redacted.
 - **Five operator runbooks written as Hermes skills**, so the agent itself can follow them: gateway
   triage, safe upgrade with rollback, provider key rotation, change freeze etiquette, granting access.
@@ -66,7 +68,7 @@ No command in the session is actually executed: the demo only runs the plugin's 
 ## Run the tests
 
 ```bash
-make test     # 417 tests
+make test     # 760 tests
 make lint     # ruff + skill lint
 ```
 
@@ -128,17 +130,18 @@ environment variables (put them in `~/.hermes/.env`):
 | `OPS_GUARD_FREEZE_ALLOW` | built-in list | Comma-separated command prefixes allowed during a freeze |
 | `OPS_GUARD_FREEZE_TOOLS` | none | Comma-separated tool names to allow during a freeze on top of the built-in read-only list (for example a read-only MCP tool) |
 
-The guard also reads Hermes' own `TERMINAL_CWD`, the directory terminal commands start in when the
-call gives no `workdir`; without it Hermes starts them in your home directory, and so does the guard.
+The guard also reads Hermes' own `TERMINAL_CWD`, the directory a session's first terminal command starts in
+when the call gives no `workdir`; without it that is your home directory. After that, a session starts each
+command where its last one ended, and the guard keeps track of that directory too.
 
 ## What the health check looks for
 
 | ID | Severity | Finding |
 |---|---|---|
-| OG001 | error | `config.yaml` missing or doesn't parse |
+| OG001 | error | `config.yaml` missing or doesn't parse, or `.env` can't be read |
 | OG002 | error | `model.context_length` below 64,000 (Hermes refuses to start) |
-| OG003 | error | A key, token, password or `Bearer` header written into `config.yaml` instead of `.env` (`${VAR}` and 1Password `op://` references are fine) |
-| OG004 | error | `GATEWAY_ALLOW_ALL_USERS` or `<PLATFORM>_ALLOW_ALL_USERS` set to true |
+| OG003 | error | A key, token, password or `Authorization` header written into `config.yaml` instead of `.env`, found by the setting's name, by a flag such as `--api-key` or by a known key format (`${VAR}` and 1Password `op://` references are fine) |
+| OG004 | error | `GATEWAY_ALLOW_ALL_USERS` or `<PLATFORM>_ALLOW_ALL_USERS` set to true, or a `*` in an `*_ALLOWED_USERS` list |
 | OG005 | warn | A chat platform is connected with no allowlist (only paired users get in, and that list isn't in your config) |
 | OG006 | error/warn | `approvals.mode` is off (error when a chat platform is connected) |
 | OG007 | warn | A chat gateway with `terminal.backend: local`, so users' commands run on the host |
@@ -156,7 +159,8 @@ Each rule maps to Hermes behaviour that was checked in the 0.19.0 source: the 64
 (`agent/model_metadata.py`), the allow-all and allowlist variables (`gateway/authz_mixin.py`), the
 platform token variables (`gateway/config.py`), `approvals.mode` accepting `manual`, `smart` or `off`
 and treating YAML `false` as off (`tools/approval.py`), and the `security` and `terminal` defaults
-(`hermes_cli/config.py`).
+(`hermes_cli/config.py`). What a `*` in an allowlist does was checked in the 0.23.4 source
+(`gateway/authz_mixin.py`).
 
 ## How the guard decides
 
@@ -164,29 +168,35 @@ The guard is one `pre_tool_call` hook in `plugins/ops_guard/guard.py`, with the 
 `plugins/ops_guard/shellscan.py`.
 
 - **No freeze:** everything goes through, except changes to Hermes' own `config.yaml`, `.env`, `SOUL.md`
-  and `auth.json`, which go to Hermes' human approval prompt. An agent that can quietly edit its own
-  approval settings can switch them off. That covers:
+  and `auth.json`, and to the guard's own files (the plugin folder, the audit log and the freeze file).
+  Those go to Hermes' human approval prompt. An agent that can quietly edit its own approval settings can
+  switch them off. That covers:
   - `write_file` and `patch` (both `replace` mode and V4A patch text). Relative paths are tried against
     every directory Hermes might resolve them from, and `~`, `$HOME` and `${HOME:-...}` are expanded.
   - Terminal commands that could change one of those files: anything but a read-only command (`cp`,
     `mv`, `sed -i`, `>>`, `ln`, `install` and so on) whose arguments, redirections or `-C`/`--chdir`
-    directories name one. The guard reads the command line the way the shell would: it follows `cd`,
-    `pushd`, `popd`, `cd -` and subshells from the call's `workdir` (or `TERMINAL_CWD`, or your home),
-    resolves `./` and `../`, expands `~`, `$HOME`, `$HERMES_HOME`, `${VAR:-default}`, variables set
-    earlier in the same line, `$(echo ...)`, `$(pwd)` and `{a,b}`, decodes `$'\x2e...'`, and reads
-    `bash -c '...'`, `eval`, `env -C`, `git -C`, `make -C`, `tar -C`, `sudo`, `xargs`, `timeout`,
-    `docker exec` and similar wrappers. A word it can't work out becomes a wildcard: `rm $X/.env` asks,
-    because `$X` could be the Hermes home. Removing, moving or copying the Hermes home itself, or a
-    tree that contains it (`rm -rf ~`, `find ~ ... -delete`, `chmod -R ... ~`), asks too, and so does
-    any change run from inside the Hermes home (`cd ~/.hermes && git reset --hard`).
+    directories name one. Removing, moving or copying the Hermes home itself, or a tree that contains it
+    (`rm -rf ~`, `find ~ ... -delete`, `chmod -R ... ~`), asks too, and so does any change run from inside
+    the Hermes home (`cd ~/.hermes && git reset --hard`).
   - `hermes` CLI commands that write Hermes' settings: everything except a list of read-only ones
     (`status`, `doctor`, `logs`, `config show`, `config check`, `auth list`, `gateway status`,
-    `gateway restart` and similar). So `hermes config set approvals.mode off`, `hermes config edit`,
-    `hermes auth add`, `hermes login`, `hermes approvals ...`, `hermes model`, `hermes setup` and
-    subcommands the guard doesn't know ask for approval, however they are wrapped (`sudo -u`,
-    `docker exec`, `python3 -m hermes_cli`, `bash -c`).
-  - `execute_code` scripts that name one of the files, run such a `hermes` command
+    `gateway restart` and similar). So `hermes config set approvals.mode off`, `hermes auth add`,
+    `hermes setup` and subcommands the guard doesn't know ask for approval. Behind a launcher the guard
+    doesn't know (`docker compose exec hermes hermes ...`, `flock F hermes ...`), or in a string given to
+    another program, the known settings commands ask.
+  - `execute_code` scripts that name one of the files, remove the Hermes home, run such a `hermes` command
     (`subprocess.run(["hermes", "config", "set", ...])`) or import `hermes_cli`.
+  - Text typed into a background process with the `process` tool.
+- **How it reads a command line:** the way bash would, as far as text allows. It knows quotes, heredocs,
+  `$(...)`, variables and arrays set in the same line, `{a,b}`, wildcards and `../`. It follows `cd` through
+  the line and from one call to the next, and looks inside `bash -c`, `eval`, `trap` and common wrappers
+  such as `sudo`, `env`, `timeout`, `xargs` and `docker exec`. Where a line can go two ways (`a && b`, `if`,
+  a `cd` that may fail) it keeps both. A word it can't work out becomes a wildcard: `rm $X/.env` asks,
+  because `$X` could be the Hermes home.
+- **When it can't read a line:** it asks if the line has anything to do with Hermes, for example
+  `bash -c "$SCRIPT" hermes`, `curl .../hermes/install.sh | bash`, or a quote that never closes next to
+  `~/.hermes`. An unreadable line that doesn't mention Hermes passes, so `eval "$(ssh-agent -s)"` and other
+  everyday commands don't ask. `tests/test_guard_reading.py` holds a table of each kind.
 - **Nobody to ask:** when a change needs approval and no person can answer (a one-shot `hermes -z` run, a
   cron job, any unattended run), the guard blocks it instead of sending it for approval, and the agent is
   told why. If the guard cannot tell whether someone is present, it treats that as nobody.
@@ -200,13 +210,14 @@ The guard is one `pre_tool_call` hook in `plugins/ops_guard/guard.py`, with the 
   and tools a later Hermes adds. Terminal commands run only if every piped stage starts with a
   read-only command from the allowlist (`ls`, `cat`, `git status`, `hermes doctor`, `hermes logs`,
   `systemctl status`, `journalctl`, `docker ps`, `date`, `uname` and similar), and never if they
-  contain `;`, `&`, `&&`, `||`, `>`, `<`, a newline, backticks or `$(...)`, even inside quotes. Flags
-  that make an allowlisted command write block too, including any abbreviation of them
+  contain `;`, `&`, `&&`, `||`, `>`, `<`, a newline, backticks or `$(...)`, even inside quotes. A single `|`
+  inside quotes is text, so `grep -E 'ERROR|WARN' log` runs. Flags that make an allowlisted command write
+  block too, including any abbreviation of them
   (`git diff --output`, `--ext-diff`, `journalctl --vacuum-*`, `hermes doctor --fix` and `--f`,
   `hermes doctor --ack`), and so do commands that never finish on their own and would hang the agent
   (`tail -f`, `journalctl -f`, `docker logs -f`, `hermes logs -f`, `top -b` without `-n`, `free -s`
-  without `-c`, reading `/dev/zero` or stdin). A stage may start with harmless settings like `TZ=` or
-  `LANG=`, but `PATH=`, `LD_PRELOAD=` and `date --set` still block.
+  without `-c`, reading `/dev/zero` or `/dev/stdin`, or `cat`, `head`, `tail` or `wc` with no file).
+  A stage may start with harmless settings like `TZ=` or `LANG=`, but `PATH=`, `LD_PRELOAD=` and `date --set` still block.
 - When it blocks, the agent receives the freeze reason, and the `change-freeze` skill tells it to explain
   the situation and prepare the change instead of trying another route.
 
@@ -230,21 +241,21 @@ plugins/ops_guard/         the Hermes plugin (copy this folder into ~/.hermes/pl
   __init__.py              register(ctx): tool, hooks, slash commands, skills
   checks.py                the health check rules
   guard.py                 change freeze and protected files
-  shellscan.py             reads terminal command lines for guard.py (quotes, cd, variables, wrappers)
+  shellscan.py             reads terminal command lines for guard.py (quotes, heredocs, cd, variables, wrappers)
   audit.py                 redacted JSON Lines audit log
   settings.py              paths and environment variables
   skills/<name>/SKILL.md   five operator runbooks in Hermes skill format
 src/hermes_ops/            the hermes-ops CLI, skill linter, offline demo, plugin stand-in
 templates/production-gateway/   config.yaml + .env.example for a shared gateway
 examples/broken-home/      a deliberately misconfigured Hermes home (fake values only)
-tests/                     417 pytest tests
+tests/                     760 pytest tests
 ```
 
 ## Finished means
 
 - [x] `make demo` runs in one command with no keys, GPU or Hermes install (offline after the first install), and ends with
       "everything behaved as expected".
-- [x] 417 tests pass on Python 3.11, 3.12 and 3.13; ruff is clean.
+- [x] 760 tests pass on Python 3.11, 3.12 and 3.13; ruff is clean.
 - [x] CI workflow runs tests, lint, skill lint, template check, demo and a package install.
 - [x] The plugin registers through the same calls Hermes 0.19 offers (`register_tool`, `register_hook`,
       `register_command`, `register_skill`), and hooks accept extra keyword arguments as Hermes requires.
@@ -254,9 +265,9 @@ tests/                     417 pytest tests
 - [x] Loaded in a live Hermes (0.23.4, Docker, Telegram gateway): `/opscheck` and the health check tool
       work, `/opsfreeze on` blocks a file write and `touch` while `uptime` still runs, and changing `.env`
       by `patch`, `cp` or `execute_code` stops at the approval prompt. `.env` and `config.yaml` were
-      unchanged afterwards, and the audit log held no keys or tokens. The stricter guard from the final
-      review (deny-by-default freeze, `hermes` CLI gate, shell path resolution) is covered by the tests
-      above but has not been through a live run yet.
+      unchanged afterwards, and the audit log held no keys or tokens. What was added since (deny-by-default
+      freeze, `hermes` CLI gate, shell path resolution, the directory kept between calls, protection of the
+      plugin's own files) is covered by the tests above but has not been through a live run yet.
 
 ## License
 
